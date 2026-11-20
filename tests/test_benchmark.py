@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 import torch
 
-from benchmarks.benchmark import benchmark_experiment, benchmark_inputs, parse_args, profile_stages, summarize
+from benchmarks.benchmark import (
+    StageProfile, benchmark_experiment, benchmark_inputs, parse_args, profile_stages, summarize,
+)
 from speculative_sampling import speculative_sampling
 from tests.test_sampling import tiny_qwen
 
@@ -28,7 +30,7 @@ class BenchmarkTests(unittest.TestCase):
                 parse_args()
 
     def test_summary_uses_total_tokens_and_keeps_profile_separate(self):
-        profile = {
+        profile: StageProfile = {
             'wall_seconds': 12, 'calls': {'verify': 3},
             'accepted_draft_tokens_per_round': 2.0, 'committed_tokens_per_round': 2.5,
             'total_ms': dict.fromkeys(('prefill', 'draft', 'verify', 'append'), 10),

@@ -1,17 +1,50 @@
 """Benchmark cached Qwen3 with an FP8 target and BF16/FP8 drafts; write CSV."""
 
+from __future__ import annotations
+
 import argparse
-from contextlib import ExitStack
 import csv
-from pathlib import Path
 import time
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 from unittest.mock import patch
+
 import torch
 import transformers
-from qwen3_cache import FLASH_ATTENTION_REVISION, kv_splits_for_prompt
-from transformers import AutoTokenizer, AutoModelForCausalLM
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
 from autoregressive_sampling import AutoregressiveDecoder
+from qwen3_cache import FLASH_ATTENTION_REVISION, kv_splits_for_prompt
 from speculative_sampling import SpeculativeDecoder
+
+if TYPE_CHECKING:
+    from transformers import PreTrainedTokenizerBase, Qwen3ForCausalLM
+
+
+class Sampler(Protocol):
+    """Sampler accepting the keyword arguments used by `timed_sample`."""
+
+    def __call__(
+        self, *, initial_prompt_seq: torch.Tensor, target_len: int, temperature: float,
+    ) -> torch.Tensor: ...
+
+
+class StageProfile(TypedDict):
+    """Wall time, CUDA stage timings, and acceptance from one profiling pass."""
+
+    wall_seconds: float
+    calls: dict[str, int]
+    total_ms: dict[str, float]
+    mean_ms_per_call: dict[str, float]
+    outside_stages_ms: float
+    committed_tokens_per_round: float
+    accepted_draft_tokens_per_round: float
+
+
+type BenchmarkRow = dict[str, str | int | float | bool]
+
 
 prompts_sample_1 = [
     'What did Rutherford discover?\n',
@@ -43,7 +76,15 @@ prompts_sample_2 = [
   ]
 
 
-def benchmark_inputs(tokenizer, prompt_tokens=None):
+def benchmark_inputs(
+    tokenizer: PreTrainedTokenizerBase, prompt_tokens: int | None = None,
+) -> list[torch.Tensor]:
+    """Tokenize the short prompt set or build one exact-length synthetic prompt.
+
+    Args:
+        tokenizer: Target tokenizer used to produce CPU token IDs.
+        prompt_tokens: Length of a repeated-text prompt. None selects the short set.
+    """
     if prompt_tokens is None:
         prompts = [prompts_sample_1[i] for i in (0, 1, 3, 10)] + [prompts_sample_2[i] for i in (2, 8)]
         return [tokenizer(prompt, return_tensors='pt').input_ids for prompt in prompts]
@@ -54,8 +95,18 @@ def benchmark_inputs(tokenizer, prompt_tokens=None):
 
 
 @torch.inference_mode()
-def check_graph_reuse(decoder, inputs, new_tokens):
-    """Check replay within split buckets and reuse when returning to earlier buckets."""
+def check_graph_reuse(
+    decoder: AutoregressiveDecoder | SpeculativeDecoder,
+    inputs: Sequence[torch.Tensor],
+    new_tokens: int,
+) -> None:
+    """Check eager equivalence, graph reuse across requests, and stable storage.
+
+    Args:
+        decoder: Graph-enabled decoder sized for the workload.
+        inputs: Nonempty sequence of CUDA prompts covering the requested lengths.
+        new_tokens: At least two new tokens per prompt so replay runs after prefill.
+    """
     short = inputs[0][:, :1]
     decoder.generate(short, target_len=3)
     expected_stages = {'decode'} if isinstance(decoder, AutoregressiveDecoder) else {'draft', 'verify', 'append'}
@@ -64,11 +115,13 @@ def check_graph_reuse(decoder, inputs, new_tokens):
     runners = ((decoder.cache,) if isinstance(decoder, AutoregressiveDecoder)
                else (decoder.target, decoder.proposer))
 
-    def storage_addresses():
+    def storage_addresses() -> list[int]:
         tensors = [value for value in vars(decoder).values() if isinstance(value, torch.Tensor)]
         for runner in runners:
             tensors.append(runner.valid_length)
-            for keys, values in runner.layers:
+            for layer_cache in runner.layers:
+                assert layer_cache is not None
+                keys, values = layer_cache
                 tensors.extend((keys, values))
         return [tensor.data_ptr() for tensor in tensors]
 
@@ -76,6 +129,7 @@ def check_graph_reuse(decoder, inputs, new_tokens):
     for index, ids in enumerate([*inputs, short]):
         splits = kv_splits_for_prompt(ids.shape[1])
         if splits not in variants:
+            # Capture at the bucket minimum, then replay at the workload's length.
             capture_length = {1: 1, 4: 512, 16: 4096}[splits]
             decoder.generate(ids[:, :capture_length], target_len=capture_length + 2)
             variants[splits] = decoder.graph_cache[splits]
@@ -89,7 +143,7 @@ def check_graph_reuse(decoder, inputs, new_tokens):
             rng = torch.cuda.get_rng_state(ids.device)
         finally:
             decoder.cuda_graphs, decoder.graphs = True, dict(graphs)
-        calls = []
+        calls: list[tuple[int, int, bool]] = []
         with ExitStack() as stack:
             for model in {runner.model.base_model for runner in runners}:
                 handle = model.register_forward_pre_hook(
@@ -111,7 +165,17 @@ def check_graph_reuse(decoder, inputs, new_tokens):
               'eager/graph tokens and RNG match; stable buffers; decode replay only', flush=True)
 
 
-def timed_sample(sampler, input_ids, target_len, temperature):
+def timed_sample(
+    sampler: Sampler, input_ids: torch.Tensor, target_len: int, temperature: float,
+) -> tuple[torch.Tensor, float]:
+    """Return sampled IDs and synchronized wall time in seconds.
+
+    Args:
+        sampler: Callable accepting prompt, total length, and temperature by keyword.
+        input_ids: Batched prompt IDs on the sampler's device.
+        target_len: Expected total sequence length, including the prompt.
+        temperature: Sampling temperature, where zero selects greedy decoding.
+    """
     if input_ids.is_cuda:
         torch.cuda.synchronize(input_ids.device)
     start = time.perf_counter()
@@ -124,8 +188,18 @@ def timed_sample(sampler, input_ids, target_len, temperature):
     return tokens, elapsed
 
 
-def profile_stages(sampler, inputs, new_tokens, temperature):
-    stages = ('prefill', 'draft', 'verify', 'append')
+def profile_stages(
+    sampler: Sampler, inputs: Sequence[torch.Tensor], new_tokens: int, temperature: float,
+) -> StageProfile:
+    """Collect CUDA event timings and acceptance in a separate profiling pass.
+
+    Args:
+        sampler: Callable that exercises the speculative decoder stages.
+        inputs: CUDA prompts to profile once each.
+        new_tokens: Positive number of new tokens per prompt.
+        temperature: Sampling temperature forwarded to the sampler.
+    """
+    stages: tuple[str, ...] = ('prefill', 'draft', 'verify', 'append')
     milliseconds = dict.fromkeys(stages, 0.0)
     counts = dict.fromkeys(stages, 0)
     wall_seconds = 0.0
@@ -146,18 +220,23 @@ def profile_stages(sampler, inputs, new_tokens, temperature):
         torch.cuda.synchronize()
         used = dict.fromkeys(stages, 0)
 
-        def instrument(name, method):
-            def measured(decoder):
+        def instrument(
+            name: str, method: Callable[[SpeculativeDecoder], None],
+        ) -> Callable[[SpeculativeDecoder], None]:
+            """Wrap a named stage with event timing for the current request."""
+
+            def measured(decoder: SpeculativeDecoder) -> None:
+                # Capture warmups and recording do not count as request stages.
                 if decoder.capturing:
-                    return method(decoder)
+                    method(decoder)
+                    return
                 start, end = events[name][used[name]]
                 used[name] += 1
                 start.record()
-                result = method(decoder)
+                method(decoder)
                 end.record()
                 if name == 'verify':
                     accepted_lengths[used[name] - 1].copy_(decoder.accepted)
-                return result
             return measured
 
         torch.manual_seed(index)
@@ -170,7 +249,7 @@ def profile_stages(sampler, inputs, new_tokens, temperature):
         wall_seconds += seconds
         assert used['prefill'] == 1
         assert used['draft'] == used['verify'] == used['append']
-        accepted_total += accepted_lengths[:used['verify']].sum().item()
+        accepted_total += int(accepted_lengths[:used['verify']].sum().item())
         for name in stages:
             counts[name] += used[name]
             milliseconds[name] += sum(start.elapsed_time(end) for start, end in events[name][:used[name]])
@@ -187,8 +266,30 @@ def profile_stages(sampler, inputs, new_tokens, temperature):
     }
 
 
-def benchmark_experiment(target, draft, inputs, temperature, new_tokens, repeats, lookahead=3,
-                         cuda_graphs=False, check_graphs=False):
+def benchmark_experiment(
+    target: Qwen3ForCausalLM,
+    draft: Qwen3ForCausalLM,
+    inputs: Sequence[torch.Tensor],
+    temperature: float,
+    new_tokens: int,
+    repeats: int,
+    lookahead: int = 3,
+    cuda_graphs: bool = False,
+    check_graphs: bool = False,
+) -> BenchmarkRow:
+    """Compare warmed AR and speculative requests and return one CSV row.
+
+    Args:
+        target: Qwen3 model used by both decoders.
+        draft: Qwen3 proposer with the same token IDs as the target.
+        inputs: Nonempty sequence of CUDA prompts.
+        temperature: Fixed sampling temperature for both decoders.
+        new_tokens: Positive number of tokens generated per request.
+        repeats: Number of timed passes over all prompts after warmup.
+        lookahead: Number of draft proposals per round.
+        cuda_graphs: Enable graph capture and replay for both decoders.
+        check_graphs: Validate replay before warmup and timing.
+    """
     max_seq_len = max(ids.shape[1] for ids in inputs) + new_tokens
     first_target_len = inputs[0].shape[1] + new_tokens
     ar_decoder = AutoregressiveDecoder(
@@ -199,10 +300,15 @@ def benchmark_experiment(target, draft, inputs, temperature, new_tokens, repeats
         max_seq_len=max_seq_len,
     )
 
-    def sample_ar(initial_prompt_seq, target_len, temperature):
+    # Both adapters use the temperature fixed at decoder construction.
+    def sample_ar(
+        initial_prompt_seq: torch.Tensor, target_len: int, temperature: float,
+    ) -> torch.Tensor:
         return ar_decoder.generate(initial_prompt_seq, target_len=target_len)
 
-    def sample_spec(initial_prompt_seq, target_len, temperature):
+    def sample_spec(
+        initial_prompt_seq: torch.Tensor, target_len: int, temperature: float,
+    ) -> torch.Tensor:
         return decoder.generate(initial_prompt_seq, target_len=target_len)
 
     samplers = {
@@ -257,9 +363,28 @@ def benchmark_experiment(target, draft, inputs, temperature, new_tokens, repeats
     return row
 
 
-def summarize(seconds, prompt_count, new_tokens, repeats, profile, greedy_matches, temperature):
+def summarize(
+    seconds: Mapping[str, float],
+    prompt_count: int,
+    new_tokens: int,
+    repeats: int,
+    profile: StageProfile,
+    greedy_matches: int,
+    temperature: float,
+) -> BenchmarkRow:
+    """Build CSV metrics from end-to-end totals and a separate stage profile.
+
+    Args:
+        seconds: Total wall time for each of the `ar` and `spec` samplers.
+        prompt_count: Number of prompts in each pass.
+        new_tokens: Generated tokens per request.
+        repeats: Number of end-to-end passes.
+        profile: Speculative stage metrics from one profiling pass.
+        greedy_matches: Count of exact AR/spec output matches at temperature zero.
+        temperature: Sampling temperature used to decide whether to report matches.
+    """
     requests = prompt_count * repeats
-    row = {
+    row: BenchmarkRow = {
         'ar_total_e2e_s': seconds['ar'], 'spec_total_e2e_s': seconds['spec'],
         'ar_mean_e2e_ms': 1000 * seconds['ar'] / requests,
         'spec_mean_e2e_ms': 1000 * seconds['spec'] / requests,
@@ -281,7 +406,8 @@ def summarize(seconds, prompt_count, new_tokens, repeats, profile, greedy_matche
     return row
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
+    """Parse and validate the benchmark CLI arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target-model', default='Qwen/Qwen3-14B-FP8')
     parser.add_argument('--bf16-draft-model', default='Qwen/Qwen3-1.7B')
@@ -306,13 +432,15 @@ def parse_args():
     return args
 
 
-def main():
+def main() -> None:
+    """Run the requested benchmark matrix and write each completed row to CSV."""
     args = parse_args()
     if not torch.cuda.is_available():
         raise RuntimeError('CUDA is required for stage timing')
     print(f'Loading FP8 target: {args.target_model}', flush=True)
-    target = AutoModelForCausalLM.from_pretrained(
-        args.target_model, dtype='auto', device_map={'': 'cuda'}
+    target = cast(
+        'Qwen3ForCausalLM',
+        AutoModelForCausalLM.from_pretrained(args.target_model, dtype='auto', device_map={'': 'cuda'}),
     )
     if target.model.layers[0].self_attn.q_proj.weight.dtype != torch.float8_e4m3fn:
         raise ValueError('The target must use FP8 weights')
@@ -342,8 +470,9 @@ def main():
             draft_tokenizer = AutoTokenizer.from_pretrained(model_name)
             if tokenizer.get_vocab() != draft_tokenizer.get_vocab():
                 raise ValueError('Target and draft tokenizers must map tokens to the same IDs')
-            draft = AutoModelForCausalLM.from_pretrained(
-                model_name, dtype='auto', device_map={'': 'cuda'}
+            draft = cast(
+                'Qwen3ForCausalLM',
+                AutoModelForCausalLM.from_pretrained(model_name, dtype='auto', device_map={'': 'cuda'}),
             )
             if draft.model.layers[0].self_attn.q_proj.weight.dtype != expected_dtype:
                 raise ValueError(f'The {label} draft has an unexpected weight dtype')

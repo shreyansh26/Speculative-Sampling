@@ -6,12 +6,15 @@ import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
 from autoregressive_sampling import AutoregressiveDecoder, autoregressive_sampling
+from qwen3_cache import kv_splits_for_prompt, validate_request
 from speculative_sampling import SpeculativeDecoder, speculative_sampling
 from utils import sample_probabilities
-from qwen3_cache import kv_splits_for_prompt, validate_request
 
 
-def tiny_qwen(vocab_size=31, device='cuda', dtype=torch.bfloat16):
+def tiny_qwen(
+    vocab_size: int = 31, device: str | torch.device = 'cuda', dtype: torch.dtype = torch.bfloat16,
+) -> Qwen3ForCausalLM:
+    """Build a seeded eval-mode Qwen3 fixture with the requested vocabulary and placement."""
     torch.manual_seed(7)
     config = Qwen3Config(
         vocab_size=vocab_size, hidden_size=32, intermediate_size=64,
@@ -21,7 +24,10 @@ def tiny_qwen(vocab_size=31, device='cuda', dtype=torch.bfloat16):
 
 
 @torch.inference_mode()
-def full_prefix_greedy(model, prompt, length):
+def full_prefix_greedy(
+    model: Qwen3ForCausalLM, prompt: torch.Tensor, length: int,
+) -> torch.Tensor:
+    """Run `model` on the full prefix at each step from `prompt` to total `length`."""
     tokens = prompt.clone()
     while tokens.shape[1] < length:
         token = model(tokens, use_cache=False).logits[:, -1, :].argmax(-1, keepdim=True)
@@ -29,11 +35,14 @@ def full_prefix_greedy(model, prompt, length):
     return tokens
 
 
-def storage_pointers(decoder):
+def storage_pointers(decoder: SpeculativeDecoder) -> list[int]:
+    """Snapshot the live buffer addresses once both of `decoder`'s caches are initialized."""
     tensors = [value for value in vars(decoder).values() if isinstance(value, torch.Tensor)]
     for runner in (decoder.target, decoder.proposer):
         tensors.append(runner.valid_length)
-        for keys, values in runner.layers:
+        for layer_cache in runner.layers:
+            assert layer_cache is not None
+            keys, values = layer_cache
             tensors.extend((keys, values))
     return [tensor.data_ptr() for tensor in tensors]
 

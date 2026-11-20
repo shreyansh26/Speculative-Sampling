@@ -4,8 +4,11 @@ import csv
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use('Agg')
+
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
 import numpy as np
 
@@ -14,12 +17,21 @@ FIGURES = ROOT / 'outputs' / 'figures'
 TEAL, BLUE, ORANGE, INK = '#087f8c', '#4865cf', '#dc8536', '#233548'
 
 
-def read_csv(name):
+def read_csv(name: str) -> list[dict[str, str]]:
+    """Read rows from the benchmark CSV named `name` under outputs."""
     with (ROOT / 'outputs' / name).open() as source:
         return list(csv.DictReader(source))
 
 
-def save(fig, name, title, subtitle):
+def save(fig: Figure, name: str, title: str, subtitle: str) -> None:
+    """Apply the report layout, save the figure, and close it.
+
+    Args:
+        fig: Matplotlib figure to finish and save.
+        name: Output filename under the figure directory.
+        title: Main heading displayed above the chart.
+        subtitle: Workload and measurement details below the heading.
+    """
     fig.suptitle(title, x=0.07, y=0.98, ha='left', fontsize=21, fontweight='bold', color=INK)
     fig.text(0.07, 0.90, subtitle, fontsize=10, color='#566778')
     fig.subplots_adjust(left=0.07, right=0.98, bottom=0.16, top=0.77, wspace=0.24)
@@ -28,7 +40,8 @@ def save(fig, name, title, subtitle):
     print(FIGURES / name)
 
 
-def main():
+def main() -> None:
+    """Validate the benchmark matrix and render the four README figures."""
     rows = read_csv('benchmark.csv')
     # A missing or mixed matrix must not silently become a misleading chart.
     expected = {(length, dtype, temp, graph)

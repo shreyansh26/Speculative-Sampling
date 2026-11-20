@@ -1,11 +1,24 @@
 import time
+from collections.abc import Callable, Mapping
 
 import torch
 
 
 @torch.inference_mode()
-def capture_cuda_graphs(stages, restore, device):
-    """Warm and capture stages separately, preserving request state and CUDA RNG."""
+def capture_cuda_graphs(
+    stages: Mapping[str, Callable[[], None]],
+    restore: Callable[[], None],
+    device: torch.device | str | int,
+) -> tuple[dict[str, torch.cuda.CUDAGraph], float]:
+    """Return one graph per stage and the total setup time in seconds.
+
+    Setup restores the CUDA RNG state so warmup does not consume request randomness.
+
+    Args:
+        stages: CUDA work to warm up in execution order, then capture separately.
+        restore: Reset request state after each warmup round and after capture.
+        device: CUDA device that owns the stage buffers and RNG state.
+    """
     torch.cuda.synchronize(device)
     start = time.perf_counter()
     rng_state = torch.cuda.get_rng_state(device)
@@ -18,6 +31,7 @@ def capture_cuda_graphs(stages, restore, device):
                     stage()
                 restore()
         torch.cuda.current_stream(device).wait_stream(stream)
+        # Each graph retains its own memory pool for independent stage replay.
         graphs = {}
         for name, stage in stages.items():
             graph = torch.cuda.CUDAGraph()
