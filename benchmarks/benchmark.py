@@ -1,26 +1,21 @@
 """Benchmark cached Qwen3 with an FP8 target and BF16/FP8 drafts; write CSV."""
 
-from __future__ import annotations
-
 import argparse
 import csv
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 from unittest.mock import patch
 
 import torch
 import transformers
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 from autoregressive_sampling import AutoregressiveDecoder
 from qwen3_cache import FLASH_ATTENTION_REVISION, kv_splits_for_prompt
 from speculative_sampling import SpeculativeDecoder
-
-if TYPE_CHECKING:
-    from transformers import PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 
 class Sampler(Protocol):
@@ -439,7 +434,7 @@ def main() -> None:
         raise RuntimeError('CUDA is required for stage timing')
     print(f'Loading FP8 target: {args.target_model}', flush=True)
     target = cast(
-        'Qwen3ForCausalLM',
+        Qwen3ForCausalLM,
         AutoModelForCausalLM.from_pretrained(args.target_model, dtype='auto', device_map={'': 'cuda'}),
     )
     if target.model.layers[0].self_attn.q_proj.weight.dtype != torch.float8_e4m3fn:
@@ -471,7 +466,7 @@ def main() -> None:
             if tokenizer.get_vocab() != draft_tokenizer.get_vocab():
                 raise ValueError('Target and draft tokenizers must map tokens to the same IDs')
             draft = cast(
-                'Qwen3ForCausalLM',
+                Qwen3ForCausalLM,
                 AutoModelForCausalLM.from_pretrained(model_name, dtype='auto', device_map={'': 'cuda'}),
             )
             if draft.model.layers[0].self_attn.q_proj.weight.dtype != expected_dtype:
