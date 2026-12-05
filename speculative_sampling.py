@@ -93,7 +93,9 @@ class SpeculativeDecoder:
     def prefill(self) -> None:
         """Reset request state, sample the first token, and prepare the draft KV."""
         splits = kv_splits_for_prompt(self.prompt_length)
+        # During decoding, FlashAttention processes this many KV cache chunks in parallel.
         self.target.num_splits = self.proposer.num_splits = splits
+        # capture_stages() caches CUDA graphs by split count for prefill to reuse.
         self.graphs = self.graph_cache.get(splits, {}) if self.cuda_graphs else {}
         self.accepted.zero_()
         prompt = self.prompt[:, :self.prompt_length]
@@ -105,7 +107,10 @@ class SpeculativeDecoder:
         self.length.fill_(self.prompt_length + 1)
         self.stop_length.fill_(self.target_len)
         if self.prompt_length + 1 < self.target_len:
+            # Fill the kv cache but skip the final LM head (logit computation)
             self.proposer.forward(prompt, prefill=True, logits_to_keep=None)
+            # Rewind the draft KV cursor to before the last prompt token.
+            # The first draft step processes it alongside the token sampled by the target.
             self.proposer.rewind(self.length - 2)
 
     @torch.inference_mode()
@@ -114,10 +119,14 @@ class SpeculativeDecoder:
         if self.graphs:
             self.graphs['draft'].replay()
             return
+        # Copy the last two committed token IDs from self.tokens into self.draft_input.
+        # Add [-2, -1] to the committed length to get their absolute positions.
         torch.gather(self.tokens, 1, self.length + self.catchup_offsets, out=self.draft_input)
+        # The block holds the pending token in slot 0, followed by the draft proposals.
+        # verify() scores each proposal using the target logits from the preceding slot.
         self.block[:, :1].copy_(self.draft_input[:, -1:])
         for step in range(self.lookahead):
-            # Catch up the two committed tokens beyond the draft KV cursor.
+            # Catch up both committed tokens on the first step, then feed each new proposal.
             inputs = self.draft_input if step == 0 else self.draft_input[:, -1:]
             logits = self.proposer.forward(inputs)[:, -1, :]
             if self.temperature == 0:
@@ -125,6 +134,7 @@ class SpeculativeDecoder:
             else:
                 assert self.draft_probs is not None
                 probs = get_distribution(logits, self.temperature)
+                # Verification uses the draft distribution for acceptance and correction.
                 self.draft_probs[:, step, :].copy_(probs)
                 token = sample_probabilities(probs)
             self.block[:, step + 1:step + 2].copy_(token)
@@ -136,29 +146,35 @@ class SpeculativeDecoder:
         if self.graphs:
             self.graphs['verify'].replay()
             return
+        # Keep logits at every position, including the final row for the bonus token.
         logits = self.target.forward(self.block, logits_to_keep=0)
         proposals = self.block[:, 1:]
-        # The cumulative product stops counting at the first rejected proposal.
+        # cumprod() stays zero from the first rejection onward, so summing counts
+        # the accepted prefix. Example: [1, 1, 0, 1] -> [1, 1, 0, 0] -> 2.
         if self.temperature == 0:
             target_tokens = logits.argmax(dim=-1)
             matches = target_tokens[:, :-1] == proposals
             self.accepted.copy_(matches.long().cumprod(dim=-1).sum())
+            # The prefix length indexes the first rejection or the bonus position.
             replacement = target_tokens.gather(1, self.accepted.view(1, 1))
         else:
             draft_probs = self.draft_probs
             assert draft_probs is not None
             target_probs = get_distribution(logits, self.temperature)
             proposal_indices = proposals.unsqueeze(-1)
+            # Look up each proposed token's probability under both models.
             target_weights = target_probs[:, :-1, :].gather(-1, proposal_indices).squeeze(-1)
             draft_weights = draft_probs[:, :-1, :].gather(-1, proposal_indices).squeeze(-1)
             # Accept with probability min(1, target / draft), without dividing.
             matches = torch.rand_like(target_weights) * draft_weights < target_weights
             self.accepted.copy_(matches.long().cumprod(dim=-1).sum())
             next_position = self.accepted.view(1)
-            # At the bonus position the draft row is zero, so sample from the target.
+            # Sample from the positive part of target minus draft at the first rejection.
+            # At the bonus position the draft row is zero, leaving the target distribution.
             residual = target_probs.index_select(1, next_position) - draft_probs.index_select(1, next_position)
             replacement = sample_probabilities(residual[:, 0, :].clamp_min(0))
         self.commit_tokens[:, :-1].copy_(proposals)
+        # Place the correction or bonus immediately after the accepted proposals.
         self.commit_tokens.scatter_(1, self.accepted.view(1, 1), replacement)
 
     @torch.inference_mode()
@@ -167,9 +183,12 @@ class SpeculativeDecoder:
         if self.graphs:
             self.graphs['append'].replay()
             return
-        # Scatter a fixed-size block; the logical length hides the unused tail.
+        # Scatter the whole commit_tokens buffer, including any unused slots.
+        # Advance the logical length by accepted + 1, capped at the output limit.
         self.tokens.scatter_(1, self.length + self.block_offsets, self.commit_tokens)
         self.length.add_(self.accepted + 1).clamp_(max=self.stop_length)
+        # Next round, the target starts at the correction or bonus token.
+        # The proposer also feeds the preceding token, which it may have only predicted.
         self.target.rewind(self.length - 1)
         self.proposer.rewind(self.length - 2)
 
