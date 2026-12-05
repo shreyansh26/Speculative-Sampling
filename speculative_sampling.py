@@ -1,15 +1,9 @@
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
 import torch
+from transformers import PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 from cuda_graphs import capture_cuda_graphs
 from qwen3_cache import Qwen3Cache, kv_splits_for_prompt, validate_request
 from utils import get_distribution, sample, sample_probabilities
-
-if TYPE_CHECKING:
-    from transformers import PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 
 class SpeculativeDecoder:
