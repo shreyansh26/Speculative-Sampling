@@ -1,5 +1,22 @@
 # Speculative Sampling
 
+## Educational example
+
+[The original full-prefix sampler](examples/speculative_sampling.py) shows how
+the draft proposes tokens, how the target verifies them in one forward, and
+how sampling chooses a correction or bonus token. It uses standard causal
+model forwards with KV caching disabled.
+
+```bash
+uv run --locked python -m examples.speculative_sampling
+```
+
+The demo runs on CPU with two tiny, randomly initialized Qwen3 models. It
+prints proposed and committed token IDs and runs without downloading model
+weights. The generation CLI and benchmarks use the optimized decoder below.
+
+## CUDA implementation
+
 Batch-size-one speculative sampling for **Qwen3**, with an FP8 target and a BF16
 or FP8 draft. Both autoregressive (AR) and speculative decoding use
 FlashAttention-3 and persistent KV caches. **Lookahead defaults to 3; execution
@@ -29,8 +46,8 @@ to either method. `--draft_model Qwen/Qwen3-1.7B-FP8` selects an FP8 draft.
 Python 3.12 and the Linux CUDA 12.6 PyTorch build are selected by the project.
 The `kernels` package downloads a pinned FlashAttention-3 build on first use;
 no local CUDA compilation is needed. The environment variable above selects
-Transformers' Triton FP8 linear kernels, as used in the measurements. CPU/FP32
-inference is not supported.
+Transformers' Triton FP8 linear kernels, as used in the measurements. The CLI
+requires a supported CUDA GPU.
 
 ## Decoding stages
 
@@ -226,7 +243,8 @@ The checked-in CSV combines the four short/long × eager/graph runs.
   decoders in the benchmark process, not the footprint of one request.
 
 All **16 real-model graph configurations** passed eager/graph token and RNG
-equivalence and buffer/graph reuse checks. All 22 automated tests passed on H100.
+equivalence and buffer/graph reuse checks. The 22 tests in the suite at the
+time also passed on H100.
 Greedy AR/speculative outputs matched in **72/108 measured requests**:
 9/18 in each short-prompt configuration, and 3/3 in each long-context
 configuration. Peak benchmark allocation was 36.55 GiB.
@@ -249,7 +267,8 @@ uv run --locked --extra fp8 python -m unittest discover -s tests -t . -v
 uv run --locked --extra plots python -m plots.benchmark_plots
 ```
 
-The suite checks sampling, rejection rollback, poisoned unused KV, output
+CPU tests cover the educational sampler's acceptance, correction, and output
+budget. CUDA tests check rejection rollback, poisoned unused KV, output
 budgets, FlashAttention logits against an independent full-prefix SDPA
 reference, and graph reuse at split boundaries and through 32K tokens.
 GPU tests skip when CUDA is unavailable. Plot generation validates the complete
@@ -257,6 +276,7 @@ GPU tests skip when CUDA is unavailable. Plot generation validates the complete
 
 ```text
 ./                       Generation CLI, decoders, cache and sampling helpers
+examples/                Full-prefix speculative sampler and CPU demo
 benchmarks/              End-to-end and isolated KV-split benchmark scripts
 tests/                   Sampling, cache, graph, and benchmark tests
 plots/                   Reproducible Matplotlib figure code
