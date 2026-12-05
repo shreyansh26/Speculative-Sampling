@@ -369,11 +369,11 @@
         <h2 id="source-title">Read the implementation</h2>
       </div>
       <div class="source-list">
-        <a href="../speculative_sampling.py#L87"><span>speculative_sampling.py:87–267</span><span>Prefill, draft, verification, append, capture, and the host loop</span></a>
-        <a href="../cuda_graphs.py#L7"><span>cuda_graphs.py:7–53</span><span>Side-stream warmup, per-stage graph capture and RNG restoration</span></a>
-        <a href="../qwen3_cache.py#L13"><span>qwen3_cache.py:13–20, 141–150, 153–203</span><span>Split thresholds, FlashAttention writes and logical KV cursors</span></a>
-        <a href="../utils.py#L4"><span>utils.py:4–40</span><span>Float32 softmax, greedy sampling and exponential races</span></a>
-        <a href="../tests/test_cuda_graphs.py#L72"><span>tests/test_cuda_graphs.py:72–243</span><span>Seeded eager and replay equivalence, rollback, output budgets and graph reuse</span></a>
+        <a href="https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf/speculative_sampling.py#L87-L267"><span>speculative_sampling.py:87–267</span><span>Prefill, draft, verification, append, capture, and the host loop</span></a>
+        <a href="https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf/cuda_graphs.py#L7-L53"><span>cuda_graphs.py:7–53</span><span>Side-stream warmup, per-stage graph capture and RNG restoration</span></a>
+        <a href="https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf/qwen3_cache.py#L13-L20"><span>qwen3_cache.py:13–20, 141–150, 153–203</span><span>Split thresholds, FlashAttention writes and logical KV cursors</span></a>
+        <a href="https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf/utils.py#L4-L40"><span>utils.py:4–40</span><span>Float32 softmax, greedy sampling and exponential races</span></a>
+        <a href="https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf/tests/test_cuda_graphs.py#L72-L243"><span>tests/test_cuda_graphs.py:72–243</span><span>Seeded eager and replay equivalence, rollback, output budgets and graph reuse</span></a>
         <a href="https://docs.pytorch.org/docs/stable/notes/cuda.html#cuda-graphs"><span>PyTorch · CUDA Graphs</span><span>Stream capture, replay constraints and private allocator pools</span></a>
       </div>
     </section>
@@ -441,7 +441,8 @@
     }
 
     function source(file, line, end) {
-      return `<a class="fine-link" href="../${file}#L${line}">${file}:${line}–${end}</a>`;
+      const sourceUrl = 'https://github.com/shreyansh26/Speculative-Sampling/blob/055233da9edac9b7682000cca94e0c69867225cf';
+      return `<a class="fine-link" href="${sourceUrl}/${file}#L${line}-L${end}">${file}:${line}–${end}</a>`;
     }
 
     const arrow = '<span class="arrow" aria-hidden="true">→</span>';
