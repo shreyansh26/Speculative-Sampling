@@ -19,17 +19,22 @@ def capture_cuda_graphs(
         restore: Reset request state after each warmup round and after capture.
         device: CUDA device that owns the stage buffers and RNG state.
     """
+    # Drain queued GPU work before starting the setup timer.
     torch.cuda.synchronize(device)
     start = time.perf_counter()
     rng_state = torch.cuda.get_rng_state(device)
     with torch.cuda.device(device):
         stream = torch.cuda.Stream(device=device)
+        # Order side-stream warmup after work already queued on the caller's stream.
+        # This wait returns immediately and is redundant here because the device
+        # was synchronized above and the intervening setup queues no GPU work.
         stream.wait_stream(torch.cuda.current_stream(device))
         with torch.cuda.stream(stream):
             for _ in range(3):
                 for stage in stages.values():
                     stage()
                 restore()
+        # Order subsequent work on the caller's stream after side-stream warmup.
         torch.cuda.current_stream(device).wait_stream(stream)
         # Each graph retains its own memory pool for independent stage replay.
         graphs = {}
