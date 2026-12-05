@@ -3,16 +3,12 @@
 import argparse
 import sys
 import time
-from typing import TYPE_CHECKING, cast
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from autoregressive_sampling import autoregressive_sampling
 from speculative_sampling import speculative_sampling
-
-if TYPE_CHECKING:
-    from transformers import Qwen3ForCausalLM
 
 
 def main() -> None:
@@ -47,15 +43,13 @@ def main() -> None:
         print('Using draft model:', args.draft_model)
 
     device = 'cuda'
-    target_model = cast(
-        'Qwen3ForCausalLM',
-        AutoModelForCausalLM.from_pretrained(args.target_model, dtype='auto', device_map={'': device}),
+    target_model = AutoModelForCausalLM.from_pretrained(
+        args.target_model, dtype='auto', device_map={'': device},
     )
     draft_model = None
     if use_draft:
-        draft_model = cast(
-            'Qwen3ForCausalLM',
-            AutoModelForCausalLM.from_pretrained(args.draft_model, dtype='auto', device_map={'': device}),
+        draft_model = AutoModelForCausalLM.from_pretrained(
+            args.draft_model, dtype='auto', device_map={'': device},
         )
     tokenizer = AutoTokenizer.from_pretrained(args.target_model)
     if use_draft:

@@ -1,15 +1,9 @@
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
 import torch
+from transformers import Qwen3ForCausalLM
 
 from cuda_graphs import capture_cuda_graphs
 from qwen3_cache import Qwen3Cache, kv_splits_for_prompt, validate_request
 from utils import sample
-
-if TYPE_CHECKING:
-    from transformers import Qwen3ForCausalLM
 
 
 class AutoregressiveDecoder:
