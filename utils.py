@@ -9,6 +9,7 @@ def get_distribution(logits: torch.Tensor, temperature: float) -> torch.Tensor:
         temperature: Positive softmax temperature, or zero for a one-hot argmax.
     """
     if temperature == 0:
+        # One-hot on the argmax token: wherever argmax of each row - put a 1
         return torch.zeros_like(logits, dtype=torch.float32).scatter_(
             -1, logits.argmax(dim=-1, keepdim=True), 1.0
         )
