@@ -1,15 +1,11 @@
-from __future__ import annotations
-
 import math
 from functools import lru_cache
 from types import ModuleType
-from typing import TYPE_CHECKING, overload
+from typing import overload
 
 import torch
 from transformers import AttentionInterface
-
-if TYPE_CHECKING:
-    from transformers.models.qwen3.modeling_qwen3 import Qwen3Attention, Qwen3ForCausalLM
+from transformers.models.qwen3.modeling_qwen3 import Qwen3Attention, Qwen3ForCausalLM
 
 FLASH_ATTENTION_REVISION = '0b1e31f22cc994ed4cafd8bb09c23eefa798f24d'
 
@@ -30,60 +26,6 @@ def flash_attention_kernel() -> ModuleType:
     from kernels import get_kernel
 
     return get_kernel('kernels-community/flash-attn3', revision=FLASH_ATTENTION_REVISION)
-
-
-def cached_attention(
-    module: Qwen3Attention,
-    query: torch.Tensor,
-    key: torch.Tensor,
-    value: torch.Tensor,
-    attention_mask: torch.Tensor | None,
-    *,
-    qwen3_cache: Qwen3Cache,
-    prefill: bool,
-    scaling: float,
-    **kwargs: object,
-) -> tuple[torch.Tensor, None]:
-    """Write this layer's KV and return causal attention output without weights.
-
-    Args:
-        module: Qwen3 attention layer that identifies the cache slot.
-        query: Query heads in batch, head, sequence, channel order.
-        key: New keys in the same layout, with the KV head count.
-        value: New values with the same shape as `key`.
-        attention_mask: Unused Transformers argument. The kernel handles causality.
-        qwen3_cache: Shared layer storage and pre-append cursor for this forward.
-        prefill: Write a fresh prompt starting at position zero.
-        scaling: Multiplier for attention scores before softmax.
-        **kwargs: Unused options supplied by Transformers.
-    """
-    layer_idx = module.layer_idx
-    layer_cache = qwen3_cache.layers[layer_idx]
-    if layer_cache is None:
-        shape = (key.shape[0], key.shape[1], qwen3_cache.capacity, key.shape[-1])
-        layer_cache = qwen3_cache.layers[layer_idx] = (key.new_zeros(shape), value.new_zeros(shape))
-    keys, values = layer_cache
-    # Keep storage head-major and pass sequence-major views to FlashAttention.
-    if prefill:
-        length = key.shape[2]
-        keys[:, :, :length].copy_(key)
-        values[:, :, :length].copy_(value)
-        output = qwen3_cache.kernel.flash_attn_func(
-            query.transpose(1, 2), keys[:, :, :length].transpose(1, 2),
-            values[:, :, :length].transpose(1, 2), causal=True, softmax_scale=scaling,
-        )
-        return output, None
-    pre_append_length = qwen3_cache.valid_length
-    output = qwen3_cache.kernel.flash_attn_with_kvcache(
-        query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
-        k=key.transpose(1, 2), v=value.transpose(1, 2), cache_seqlens=pre_append_length,
-        causal=True, softmax_scale=scaling,
-        num_splits=qwen3_cache.num_splits,
-    )
-    return output, None
-
-
-AttentionInterface.register('qwen3_kvcache', cached_attention)
 
 
 def validate_request(
@@ -176,6 +118,7 @@ class Qwen3Cache:
         """
         query_length = input_ids.shape[1]
         positions = torch.arange(query_length, device=input_ids.device)
+        # During decoding, position IDs continue after the valid KV prefix.
         if not prefill:
             positions.add_(self.valid_length)
         implementation = self.model.config._attn_implementation
@@ -205,3 +148,59 @@ class Qwen3Cache:
     def rewind(self, length: torch.Tensor) -> None:
         """Set the logical prefix from the scalar tensor `length`, keeping its storage."""
         self.valid_length.copy_(length)
+
+
+def cached_attention(
+    module: Qwen3Attention,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attention_mask: torch.Tensor | None,
+    *,
+    qwen3_cache: Qwen3Cache,
+    prefill: bool,
+    scaling: float,
+    **kwargs: object,
+) -> tuple[torch.Tensor, None]:
+    """Write this layer's KV and return causal attention output without weights.
+
+    Args:
+        module: Qwen3 attention layer that identifies the cache slot.
+        query: Query heads in batch, head, sequence, channel order.
+        key: New keys in the same layout, with the KV head count.
+        value: New values with the same shape as `key`.
+        attention_mask: Unused Transformers argument. The kernel handles causality.
+        qwen3_cache: Shared layer storage and pre-append cursor for this forward.
+        prefill: Write a fresh prompt starting at position zero.
+        scaling: Multiplier for attention scores before softmax.
+        **kwargs: Unused options supplied by Transformers.
+    """
+    layer_idx = module.layer_idx
+    layer_cache = qwen3_cache.layers[layer_idx]
+    if layer_cache is None:
+        # Keys are shaped (batch, KV heads, input tokens, head dim).
+        # Use capacity for the token axis to reserve room for later decode steps.
+        shape = (key.shape[0], key.shape[1], qwen3_cache.capacity, key.shape[-1])
+        layer_cache = qwen3_cache.layers[layer_idx] = (key.new_zeros(shape), value.new_zeros(shape))
+    keys, values = layer_cache
+    # Keep storage head-major and pass sequence-major views to FlashAttention.
+    if prefill:
+        length = key.shape[2]
+        keys[:, :, :length].copy_(key)
+        values[:, :, :length].copy_(value)
+        output = qwen3_cache.kernel.flash_attn_func(
+            query.transpose(1, 2), keys[:, :, :length].transpose(1, 2),
+            values[:, :, :length].transpose(1, 2), causal=True, softmax_scale=scaling,
+        )
+        return output, None
+    pre_append_length = qwen3_cache.valid_length
+    output = qwen3_cache.kernel.flash_attn_with_kvcache(
+        query.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2),
+        k=key.transpose(1, 2), v=value.transpose(1, 2), cache_seqlens=pre_append_length,
+        causal=True, softmax_scale=scaling,
+        num_splits=qwen3_cache.num_splits,
+    )
+    return output, None
+
+
+AttentionInterface.register('qwen3_kvcache', cached_attention)
