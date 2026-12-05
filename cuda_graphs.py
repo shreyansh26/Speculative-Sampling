@@ -30,6 +30,7 @@ def capture_cuda_graphs(
         # was synchronized above and the intervening setup queues no GPU work.
         stream.wait_stream(torch.cuda.current_stream(device))
         with torch.cuda.stream(stream):
+            # Run three warmup passes before capture, resetting decoder state after each.
             for _ in range(3):
                 for stage in stages.values():
                     stage()
@@ -44,6 +45,9 @@ def capture_cuda_graphs(
                 stage()
             graphs[name] = graph
         restore()
+        # IMPORTANT: Eager warmup advances the live CUDA RNG. Capture leaves the
+        # live RNG state intact and records how far each replay will advance it.
+        # Restore the pre-warmup RNG state before decoding.
         torch.cuda.set_rng_state(rng_state, device)
         torch.cuda.synchronize(device)
     return graphs, time.perf_counter() - start
