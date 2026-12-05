@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Speculative Decoding · An Interactive Guide</title>
+  <style>
+    :root {
+      --paper: #f6f4eb; --panel: #fffdf6; --ink: #162922; --muted: #4f6258;
+      --line: #d2d8c8; --forest: #142e26; --mint: #d2ed9b; --pink: #ffcdbb;
+      --target: #f9dda0; --draft: #e2edc9; --blue: #dce8f2; --off: #edece4;
+      --mono: "IBM Plex Mono", "DejaVu Sans Mono", Consolas, monospace;
+      --serif: Georgia, "Times New Roman", serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 1rem/1.55 "Trebuchet MS", "DejaVu Sans", sans-serif; }
+    a { color: inherit; text-underline-offset: .23em; }
+    a:hover { text-decoration-thickness: 2px; }
+    button, input, select { font: inherit; }
+    button, select { color: var(--ink); }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .5; }
+    :focus-visible { outline: 2px solid #31784e; outline-offset: 3px; }
+    h1, h2, h3, h4, p { margin: 0; }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 500; line-height: 1; }
+    .wrap { width: min(100% - 2rem, 80rem); margin-inline: auto; }
+    .skip { position: fixed; left: 1rem; top: 1rem; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); background: white; z-index: 5; }
+    .skip:focus { width: auto; height: auto; clip-path: none; padding: .6rem 1rem; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .topbar { border-bottom: 1px solid var(--line); }
+    .topbar .wrap, nav, .brand { display: flex; align-items: center; }
+    .topbar .wrap { justify-content: space-between; gap: .45rem 1rem; padding-block: .55rem; flex-wrap: wrap; }
+    .brand { gap: .65rem; font: 700 .78rem/1.2 var(--mono); text-decoration: none; letter-spacing: -.025em; }
+    .mark { width: 1.8rem; padding: .3rem; display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; background: var(--forest); }
+    .mark span { aspect-ratio: 1; background: var(--mint); }
+    .mark span:last-child { opacity: .35; }
+    nav { flex-wrap: wrap; gap: .25rem 1.15rem; }
+    nav a { min-height: 2.75rem; display: inline-flex; align-items: center; font: .7rem var(--mono); text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    .eyebrow, .caption, .tag, .legend, .metric-label, .event-lane { font-family: var(--mono); font-size: .73rem; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .1em; color: #405b49; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; padding-block: clamp(2.2rem, 5.3vw, 5.15rem); }
+    .hero h1 { font-size: clamp(3.2rem, 7.1vw, 7.5rem); letter-spacing: -.073em; margin: .65rem 0 .95rem; }
+    .hero h1 em { color: #496948; font-weight: 400; }
+    .hero p:not(.eyebrow) { color: var(--muted); max-width: 33rem; }
+    .hero .eyebrow::before { content: ""; display: inline-block; width: 1.3rem; height: 1px; background: currentColor; vertical-align: middle; margin-right: .55rem; }
+    .hero-console { background-color: var(--forest); background-image: radial-gradient(#3f5b47 1px, transparent 1px); background-size: 16px 16px; color: #f5f9e8; border: 1px solid #46614d; border-radius: .35rem; align-self: center; overflow: hidden; }
+    .console-top, .console-bottom { background: #1a372c; padding: .65rem .9rem; display: flex; justify-content: space-between; align-items: center; gap: .5rem; font: .69rem var(--mono); }
+    .console-top { border-bottom: 1px solid #476452; }
+    .console-bottom { border-top: 1px solid #476452; color: #d6e7cc; }
+    .lamp { color: var(--mint); }
+    .hero-flow { display: grid; padding: .8rem .9rem; gap: .52rem; }
+    .hero-flow-row { display: grid; align-items: center; grid-template-columns: minmax(4rem, .85fr) repeat(3, minmax(0, 1fr)); gap: .38rem; animation: enter .55s both; }
+    .hero-flow-row:nth-child(2) { animation-delay: .14s; }
+    .hero-flow-row:nth-child(3) { animation-delay: .28s; }
+    .hero-flow-row b { font: .7rem var(--mono); color: #e1edda; }
+    .hero-flow-row span { border: 1px solid #719179; border-radius: .22rem; padding: .37rem .08rem; text-align: center; font: .76rem var(--mono); }
+    .hero-flow-row .yes { background: var(--mint); border-color: var(--mint); color: #203323; }
+    .hero-flow-row .no { background: var(--pink); border-color: var(--pink); color: #38241d; }
+    .hero-flow-row .last { background: var(--target); border-color: var(--target); color: #38241d; }
+    .hero-flow-row .ghost { border-style: dashed; color: #bdcaba; }
+    .chapter { border-top: 1px solid var(--line); padding-block: 2rem 3.6rem; }
+    .chapter-head { display: grid; gap: .72rem; margin-bottom: 1.4rem; }
+    .chapter-head h2 { font-size: clamp(2.35rem, 5vw, 4.45rem); letter-spacing: -.06em; }
+    .chapter-head > p:last-child { color: var(--muted); max-width: 62ch; }
+    .workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; align-items: start; }
+    .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: .35rem; overflow: hidden; }
+    .steps button { display: grid; align-content: center; gap: .2rem; justify-items: center; min-width: 0; min-height: 3.9rem; border: 0; background: var(--panel); border-right: 1px solid var(--line); padding: .35rem .17rem; font-size: .84rem; }
+    .steps button:last-child { border-right: 0; }
+    .steps button span { font: .67rem var(--mono); opacity: .8; }
+    .steps button small { display: none; }
+    .steps button[aria-current="step"] { background: var(--forest); color: white; }
+    .steps button:hover:not([aria-current="step"]) { background: var(--draft); }
+    .steps button:focus-visible { outline-offset: -3px; }
+    .deck { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; }
+    .deck-tools, .deck-footer { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem .75rem; padding: .8rem 1rem; }
+    .deck-tools { background: #f0f1e6; border-radius: .35rem .35rem 0 0; border-bottom: 1px solid var(--line); }
+    .deck-footer { border-top: 1px solid var(--line); align-items: center; }
+    label.control { display: grid; gap: .2rem; font: .71rem var(--mono); }
+    select, input[type="number"], .btn { min-height: 2.75rem; border-radius: .2rem; border: 1px solid #abb9a9; background: var(--panel); padding: .42rem .67rem; }
+    select { max-width: 100%; }
+    .btn { font-size: .86rem; font-weight: 700; transition: background .16s; }
+    .btn:hover:not(:disabled) { background: var(--draft); }
+    .btn.primary { color: #f4faec; background: var(--forest); border-color: var(--forest); }
+    .btn.primary:hover:not(:disabled) { background: #305b49; }
+    .push { margin-left: auto; }
+    .deck-body { padding: clamp(1rem, 2.65vw, 2rem); min-height: 23rem; }
+    .step-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; justify-content: space-between; margin-bottom: .65rem; }
+    .step-head h3 { font-size: clamp(1.75rem, 3.6vw, 2.8rem); letter-spacing: -.04em; }
+    .caption { color: var(--muted); }
+    .tag { border: 1px solid var(--line); border-radius: .2rem; padding: .2rem .4rem; color: var(--muted); }
+    .step-summary { max-width: 72ch; color: var(--muted); margin-bottom: 1rem; }
+    .pop { animation: enter .35s both; }
+    @keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .diagram { display: grid; gap: .45rem; padding: .75rem; background: #f6f6ec; border: 1px solid var(--line); border-radius: .3rem; }
+    .token-row { display: flex; flex-wrap: wrap; align-items: center; gap: .28rem; min-height: 2rem; }
+    .token-row > b { width: 100%; font: .72rem var(--mono); }
+    .token, .cache-cell { display: inline-flex; min-height: 2rem; align-items: center; justify-content: center; padding: .18rem .42rem; border: 1px solid #b2c2ab; border-radius: .22rem; background: white; font: .76rem var(--mono); }
+    .token.pending, .cache-cell.pending { background: var(--blue); border-color: #a6bed1; }
+    .token.draft, .cache-cell.draft { background: var(--draft); border-color: #b3c895; }
+    .token.target, .cache-cell.target { background: var(--target); border-color: #d4b581; }
+    .token.good { background: var(--mint); border-color: #9baf73; }
+    .token.bad { background: var(--pink); border-color: #dca897; }
+    .token.muted, .cache-cell.stale { color: #635c51; border: 1px dashed #aaa294; background: var(--off); }
+    .token.empty, .cache-cell.empty { background: transparent; border-style: dashed; color: #667268; }
+    .token.new, .cache-cell.new, .event-cell.active { animation: illuminate .55s ease-out both; }
+    @keyframes illuminate { from { box-shadow: inset 0 0 0 2px #31784e; opacity: .52; } to { box-shadow: inset 0 0 0 0 transparent; opacity: 1; } }
+    .arrow { font: .95rem var(--mono); color: #55715a; padding-inline: .13rem; }
+    .formula { margin: .72rem 0; font: .81rem/1.65 var(--mono); overflow-wrap: anywhere; }
+    .metrics { margin-block: .95rem 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .metric { padding: .52rem .4rem; display: grid; align-content: start; }
+    .metric + .metric { border-left: 1px solid var(--line); padding-left: .6rem; }
+    .metric strong { font: 1.55rem/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+    .metric-label { line-height: 1.3; color: var(--muted); }
+    .meter { display: flex; gap: .22rem; min-width: 4.1rem; }
+    .meter i { background: var(--line); width: .46rem; height: .25rem; border-radius: 1px; }
+    .meter i.filled { background: #577652; }
+    .cache-panel { margin-top: .7rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--panel); padding: .8rem 1rem 1rem; }
+    .cache-head { display: flex; flex-wrap: wrap; gap: .4rem .8rem; justify-content: space-between; align-items: baseline; margin-bottom: .6rem; }
+    .cache-head h4 { font-size: 1rem; }
+    .scroller { overflow-x: auto; }
+    .cache-grid { display: grid; grid-template-columns: 7.1rem repeat(9, minmax(2.35rem, 1fr)); gap: .2rem; min-width: 30.25rem; align-items: stretch; padding-bottom: .1rem; }
+    .cache-label { position: sticky; left: 0; z-index: 1; align-self: center; background: var(--panel); font: .7rem var(--mono); white-space: nowrap; }
+    .cache-index { text-align: center; font: .7rem var(--mono); color: var(--muted); }
+    .cache-cell { padding-inline: .08rem; position: relative; line-height: 1.1; font-size: .69rem; }
+    .cache-cell.cursor::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px; background: #315740; border-radius: 2px; }
+    .cache-cell.rewind::before { animation: rewind .55s cubic-bezier(.25,.75,.3,1) both; }
+    @keyframes rewind { from { transform: translateX(var(--rewind-distance)); opacity: .5; } to { transform: translateX(0); opacity: 1; } }
+    .legend { display: flex; flex-wrap: wrap; gap: .3rem .8rem; color: var(--muted); margin-top: .58rem; }
+    .legend span::before { content: ""; width: .7rem; height: .7rem; background: var(--swatch, white); border: 1px solid #9eab9b; display: inline-block; margin-right: .3rem; vertical-align: -.06rem; }
+    .legend .stale-key::before { border-style: dashed; background: var(--off); }
+    .legend .cursor-key::before { width: 2px; border: 0; background: #315740; }
+    .note { font-size: .88rem; margin-top: .65rem; color: var(--muted); }
+    .fine-link { font: .76rem var(--mono); }
+    .verify { border-collapse: collapse; width: 100%; font: .75rem/1.35 var(--mono); min-width: 29rem; }
+    .verify th, .verify td { text-align: left; padding: .23rem .4rem; border-bottom: 1px solid var(--line); }
+    .verify th { color: var(--muted); }
+    .verify tr:last-child td, .verify tr:last-child th { border-bottom: none; }
+    .verify .verdict { display: inline-block; animation: enter .3s var(--delay, 0ms) both; }
+    .verdict { font-weight: 700; }
+    .verdict.yes { color: #3a632d; }
+    .verdict.no { color: #8c3424; }
+    .verdict.ignored { color: var(--muted); }
+    .verify-detail { margin-top: 1rem; border-top: 1px solid var(--line); }
+    details > summary { cursor: pointer; padding: .65rem .1rem; min-height: 2.75rem; font-weight: 700; }
+    .math-grid { display: grid; gap: .25rem .65rem; align-items: center; grid-template-columns: minmax(4rem, .7fr) repeat(3, minmax(0, 1fr)); font: .7rem var(--mono); }
+    .bar { display: block; padding: .18rem .2rem; border-bottom: 3px solid var(--line); background: linear-gradient(to right, var(--fill) var(--width), transparent var(--width)); }
+    .graph-deck .deck-body { min-height: auto; }
+    .quick-picks { display: flex; flex-wrap: wrap; gap: .28rem; }
+    .quick-picks .btn { font: .72rem var(--mono); background: transparent; }
+    .quick-picks .btn:hover { background: var(--draft); }
+    input[type="number"] { width: 6rem; }
+    .split-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: .25rem; overflow: hidden; margin-bottom: 1rem; }
+    .bucket { min-width: 0; display: grid; align-content: start; gap: .25rem; padding: .55rem .45rem; font: .71rem/1.35 var(--mono); }
+    .bucket + .bucket { border-left: 1px solid var(--line); }
+    .bucket strong { font-family: var(--serif); font-size: 1.2rem; font-weight: 500; }
+    .bucket[data-selected="true"] { background: var(--draft); }
+    .bucket .caption { font-size: .69rem; }
+    .request-status { display: grid; gap: .25rem; min-height: 4.1rem; margin-bottom: .8rem; }
+    .request-status strong { font-size: 1.08rem; }
+    .event-grid { display: grid; gap: .28rem; min-width: 37rem; font: .72rem/1.3 var(--mono); padding: .12rem; }
+    .event-lane { align-self: center; white-space: nowrap; }
+    .event-cell { min-height: 2.6rem; display: grid; align-content: center; padding: .22rem .24rem; text-align: center; border: 1px solid var(--line); border-radius: .22rem; background: #f0f2e8; overflow-wrap: anywhere; }
+    .event-cell.gpu { background: var(--draft); }
+    .event-cell.setup { background: var(--target); }
+    .event-cell.wait { background: var(--blue); }
+    .event-cell.inactive { color: #556658; background: #f3f2eb; }
+    .event-cell.active { border-color: #3a644e; font-weight: 700; }
+    .launch-compare { display: grid; gap: .8rem; margin: 1.25rem 0 .5rem; padding: .95rem; background: var(--forest); color: #eff7e8; border-radius: .25rem; }
+    .launch-compare h4 { font-size: .92rem; }
+    .launch-compare .caption { color: #ccdebf; }
+    .launch-row { display: grid; grid-template-columns: 4rem 1fr; gap: .2rem; align-items: center; }
+    .launch-track { display: grid; grid-template-columns: 5fr 4fr 2fr; gap: .3rem; }
+    .launch-group { display: flex; gap: .18rem; }
+    .launch-group i { flex: 1; height: .82rem; border-radius: .13rem; background: var(--mint); }
+    .launch-group:nth-child(2) i { background: var(--target); }
+    .launch-group:nth-child(3) i { background: var(--blue); }
+    .launch-track .launch-group i.pulse { animation: launch .55s both; }
+    @keyframes launch { from { transform: scaleY(.35); opacity: .42; } to { transform: scaleY(1); opacity: 1; } }
+    .facts { display: grid; gap: .7rem; margin-top: 1.25rem; }
+    .fact { border-top: 2px solid var(--line); padding-top: .6rem; }
+    .fact h4 { font-size: .98rem; margin-bottom: .22rem; }
+    .fact p { font-size: .88rem; color: var(--muted); }
+    .source-list { display: grid; gap: 0; }
+    .source-list a { display: grid; gap: .15rem .8rem; min-width: 0; padding: .55rem 0; border-top: 1px solid var(--line); }
+    .source-list a span:first-child { font: .78rem var(--mono); overflow-wrap: anywhere; }
+    .source-list a span:last-child { font-size: .92rem; color: var(--muted); }
+    footer { border-top: 1px solid var(--line); padding: 1rem 0 2rem; }
+    .mobile-hint { margin-bottom: .42rem; }
+    @media (min-width: 38rem) {
+      .wrap { width: min(100% - 3rem, 80rem); }
+      .mobile-hint { display: none; }
+      .token-row > b { width: 7.4rem; }
+      .metric { padding-left: .75rem; }
+      .metric + .metric { padding-left: .85rem; }
+      .bucket { padding: .65rem .75rem; }
+      .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .source-list a { grid-template-columns: minmax(14.5rem, .7fr) minmax(0, 1fr); }
+    }
+    @media (min-width: 56rem) {
+      .hero { grid-template-columns: 1fr minmax(19rem, .66fr); gap: 3rem; }
+      .hero-flow { padding: 1.1rem 1rem; }
+      .hero-flow-row span { padding: .47rem .25rem; }
+      .chapter-head { grid-template-columns: 1fr .71fr; align-items: end; }
+      .chapter-head .eyebrow { grid-column: 1 / -1; }
+      .workbench { grid-template-columns: minmax(10.3rem, .23fr) minmax(0, 1fr); gap: 1.05rem; }
+      .steps { grid-template-columns: 1fr; position: sticky; top: .8rem; }
+      .steps button { grid-template-columns: 1.6rem auto; grid-template-rows: auto auto; justify-items: start; gap: .15rem .45rem; min-height: 4.2rem; padding: .5rem .7rem; border-right: 0; border-bottom: 1px solid var(--line); text-align: left; }
+      .steps button:last-child { border-bottom: 0; }
+      .steps button span { grid-row: 1 / 3; align-self: start; line-height: 1.75; }
+      .steps button small { display: block; grid-column: 2; font-size: .75rem; opacity: .85; }
+      .deck-tools, .deck-footer { padding-inline: 1.15rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="wrap">
+      <a href="#top" class="brand"><span class="mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Speculative Sampling</a>
+      <nav aria-label="Chapters"><a href="#decode">Decoding</a><a href="#cuda">CUDA Graphs</a><a href="#source">Source</a></nav>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <p class="eyebrow">Qwen3 · Batch 1 · FlashAttention-3</p>
+        <h1 id="title">Speculative<br><em>decoding.</em></h1>
+        <p>Follow a draft proposal through target verification, trace what lands in each KV cache, and see what CUDA Graphs replay on the GPU.</p>
+      </div>
+      <figure class="hero-console" style="margin:0">
+        <figcaption class="console-top"><span>ONE SPECULATIVE ROUND</span><span class="lamp">● 3 PROPOSALS</span></figcaption>
+        <div class="hero-flow">
+          <div class="hero-flow-row"><b>Draft</b><span>a</span><span>blue</span><span>kite</span></div>
+          <div class="hero-flow-row"><b>Verify</b><span class="yes">✓ pass</span><span class="no">× reject</span><span class="ghost">ignored</span></div>
+          <div class="hero-flow-row"><b>Append</b><span class="yes">a</span><span class="last">red</span><span class="ghost">—</span></div>
+        </div>
+        <div class="console-bottom"><span>1 TARGET FORWARD</span><span>2 TOKENS COMMITTED</span></div>
+      </figure>
+    </section>
+    <section class="chapter" id="decode" aria-labelledby="decode-title">
+      <div class="chapter-head">
+        <p class="eyebrow">01 / Decoding</p>
+        <h2 id="decode-title">Follow the tokens</h2>
+        <p>Step through one round with the project’s default lookahead of 3. The word labels and probabilities are a toy example. The indexing and buffer updates follow the implementation.</p>
+      </div>
+      <div class="workbench">
+        <div class="steps" role="group" aria-label="Decoding stages">
+          <button type="button" data-frame="0" aria-current="step"><span>01</span><b>Prefill</b><small>Seed the sequence</small></button>
+          <button type="button" data-frame="1"><span>02</span><b>Draft</b><small>Propose 3 tokens</small></button>
+          <button type="button" data-frame="4"><span>03</span><b>Verify</b><small>Score one block</small></button>
+          <button type="button" data-frame="6"><span>04</span><b>Append</b><small>Commit and rewind</small></button>
+        </div>
+        <div>
+          <div class="deck">
+            <div class="deck-tools">
+              <label class="control">Example
+                <select id="scenario">
+                  <option value="middle">Reject proposal 2</option>
+                  <option value="first">Reject proposal 1</option>
+                  <option value="all">Accept all proposals</option>
+                  <option value="clip">Accept all, one slot left</option>
+                </select>
+              </label>
+              <label class="control">Verifier
+                <select id="sampler">
+                  <option value="sample">Sampling · T &gt; 0</option>
+                  <option value="greedy">Greedy · T = 0</option>
+                </select>
+              </label>
+            </div>
+            <div class="deck-body" id="decode-view"></div>
+            <div class="deck-footer">
+              <button type="button" class="btn" id="prev" aria-label="Previous decoding step">←</button>
+              <button type="button" class="btn primary" id="play">▶ Play</button>
+              <button type="button" class="btn" id="next" aria-label="Next decoding step">→</button>
+              <button type="button" class="btn" id="reset-decode">Reset</button>
+              <span class="caption push" id="step-count" role="status"></span>
+              <span class="meter" id="meter" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="cache-panel">
+            <div class="cache-head">
+              <h4>Buffer and KV positions</h4>
+              <span class="caption">Zero-based slots · word labels identify the token behind each K/V entry</span>
+            </div>
+            <p class="caption mobile-hint">Scroll sideways to see later slots.</p>
+            <div class="scroller" tabindex="0" role="region" aria-label="Scrollable KV buffer visualization">
+              <div class="cache-grid" id="cache-view"></div>
+            </div>
+            <div class="legend">
+              <span style="--swatch:var(--blue)">Committed output</span>
+              <span style="--swatch:var(--draft)">Valid draft KV</span>
+              <span style="--swatch:var(--target)">Valid target KV</span>
+              <span class="stale-key">Stored outside logical prefix</span>
+              <span class="cursor-key">First slot outside prefix</span>
+            </div>
+            <p class="note">When another round starts at committed length <code>L</code>, target KV covers <code>tokens[:, :L−1]</code> and draft KV covers <code>tokens[:, :L−2]</code>. The cursors are exclusive.</p>
+          </div>
+        </div>
+      </div>
+      <noscript><p>Enable JavaScript to step through the decoding and graph simulations.</p></noscript>
+    </section>
+    <section class="chapter" id="cuda" aria-labelledby="cuda-title">
+      <div class="chapter-head">
+        <p class="eyebrow">02 / CUDA Graphs</p>
+        <h2 id="cuda-title">Capture once. Replay.</h2>
+        <p>Run requests on one simulated decoder to see when it records a graph variant and when it reuses one. The timeline shows dispatch order. Durations and launch marks are illustrative.</p>
+      </div>
+      <div class="deck graph-deck">
+        <form class="deck-tools" id="graph-form">
+          <label class="control">Prompt tokens
+            <input id="prompt-length" type="number" min="1" max="8184" value="511" required>
+          </label>
+          <label class="control">New tokens
+            <select id="new-tokens"><option value="8">8</option><option value="1">1</option></select>
+          </label>
+          <label class="control">Execution
+            <select id="graph-mode"><option value="graph">CUDA Graphs</option><option value="eager">Eager</option></select>
+          </label>
+          <div class="quick-picks" role="group" aria-label="Example prompt lengths">
+            <button class="btn" type="button" data-prompt="511">511</button>
+            <button class="btn" type="button" data-prompt="512">512</button>
+            <button class="btn" type="button" data-prompt="4096">4,096</button>
+            <button class="btn" type="button" data-prompt="700">700</button>
+          </div>
+          <button class="btn primary push" type="submit" id="run-graph">Run request</button>
+          <button class="btn" type="button" id="reset-graph">Reset decoder</button>
+        </form>
+        <div class="deck-body">
+          <div class="split-strip" id="split-view" role="group" aria-label="Graph cache by number of KV splits"></div>
+          <div class="request-status" id="request-status" role="status"></div>
+          <div class="scroller" id="timeline-scroll" tabindex="0" role="region" aria-label="Scrollable CPU and GPU request timeline">
+            <div class="event-grid" id="timeline"></div>
+          </div>
+          <div class="launch-compare">
+            <h4>Host submissions per decode round</h4>
+            <div class="launch-row"><span class="caption">Eager</span><div class="launch-track" id="eager-launches" role="img" aria-label="Eager submits individual operations in each stage"></div></div>
+            <div class="launch-row"><span class="caption">Graphs</span><div class="launch-track" id="graph-launches" role="img" aria-label="Graph replay submits one launch for each of draft, verify and append"></div></div>
+            <p class="caption">Draft · Verify · Append, from left to right. A graph launch submits the captured work for one stage. The GPU still runs its kernels.</p>
+          </div>
+          <div class="deck-footer" style="padding-inline:0;padding-bottom:0;border:0">
+            <button class="btn" type="button" id="graph-pause" disabled>Pause</button>
+            <button class="btn" type="button" id="graph-next" disabled>Step</button>
+            <span class="caption">Illustrated capacity <code>max_seq_len=8192</code></span>
+          </div>
+          <div class="facts">
+            <div class="fact"><h4>Addresses stay fixed</h4><p><code>tokens</code>, KV storage, <code>block</code>, <code>commit_tokens</code> and the device scalars keep their addresses across replay. Their contents and logical lengths can change.</p></div>
+            <div class="fact"><h4>Each variant owns three graphs</h4><p>Both models use the split count chosen from the initial prompt. Each stage has a private allocator pool. Variants share the decoder’s persistent buffers.</p></div>
+            <div class="fact"><h4>Python owns the request loop</h4><p>Prefill runs eagerly. After append, <code>length.item()</code> synchronizes to read completion. Optional debug text decoding and the returned output clone also run outside the captured stages.</p></div>
+          </div>
+          <details class="verify-detail">
+            <summary>Fixed shapes and FlashAttention cache writes</summary>
+            <p class="note"><code>tokens</code> has shape <code>[1, max_seq_len + k]</code>, <code>draft_input</code> is <code>[1, 2]</code>, and <code>block</code> and <code>commit_tokens</code> are <code>[1, k+1]</code>. Sampling keeps float32 <code>draft_probs[1, k+1, vocab]</code> with a zero bonus row. Greedy uses argmax and skips that allocation. The round’s query widths are always <code>[2, 1, …, 1]</code> for the <code>k</code> draft forwards and <code>k+1</code> for the one verify forward.</p>
+            <p class="note">Each model layer stores K and V as <code>[1, kv_heads, max_seq_len + k, head_dim]</code>. Prefill writes prompt positions from zero and calls <code>flash_attn_func</code>. Decode passes sequence-major views and the device-side <code>cache_seqlens</code> cursor to <code>flash_attn_with_kvcache</code>, which writes the new KV and attends causally over the valid prefix. All layers use the same starting cursor. The model advances it once after the forward.</p>
+            <p class="note">Models, temperature, lookahead and capacity are fixed per decoder. Requests run sequentially. Each seed sample comes from the target prefill, so a request with one new token finishes before the draft prefill or any replay. The target-only autoregressive decoder uses one decode graph covering its one-token forward, sample and append.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section class="chapter" id="source" aria-labelledby="source-title">
+      <div class="chapter-head">
+        <p class="eyebrow">03 / Source</p>
+        <h2 id="source-title">Read the implementation</h2>
+      </div>
+      <div class="source-list">
+        <a href="../speculative_sampling.py#L87"><span>speculative_sampling.py:87–267</span><span>Prefill, draft, verification, append, capture, and the host loop</span></a>
+        <a href="../cuda_graphs.py#L7"><span>cuda_graphs.py:7–53</span><span>Side-stream warmup, per-stage graph capture and RNG restoration</span></a>
+        <a href="../qwen3_cache.py#L13"><span>qwen3_cache.py:13–20, 141–150, 153–203</span><span>Split thresholds, FlashAttention writes and logical KV cursors</span></a>
+        <a href="../utils.py#L4"><span>utils.py:4–40</span><span>Float32 softmax, greedy sampling and exponential races</span></a>
+        <a href="../tests/test_cuda_graphs.py#L72"><span>tests/test_cuda_graphs.py:72–243</span><span>Seeded eager and replay equivalence, rollback, output budgets and graph reuse</span></a>
+        <a href="https://docs.pytorch.org/docs/stable/notes/cuda.html#cuda-graphs"><span>PyTorch · CUDA Graphs</span><span>Stream capture, replay constraints and private allocator pools</span></a>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap caption">Speculative Sampling · Interactive guide <a class="push" href="#top">↑ Back to top</a></div></footer>
+  <script>
+    const id = (name) => document.getElementById(name);
+    const prompt = ['The', 'small', 'robot'];
+    const initial = [...prompt, 'found'];
+    const proposals = ['a', 'blue', 'kite'];
+    const alternatives = ['the', 'red', 'bird'];
+    const thirdChoices = ['one', 'old', 'box'];
+    const bonusChoices = ['today', 'outside', '!'];
+    const k = proposals.length;
+    const L = initial.length;
+    const slots = L + k + 2;
+    const lastFrame = 7;
+    const draftWeights = [.60, .20, .20];
+    const passWeights = [.66, .24, .10];
+    const failWeights = [.18, .72, .10];
+    const bonusWeights = [.67, .21, .12];
+    const uniforms = [.37, .72, .44];
+    const clocks = [.60, 1.30, .90];
+    const decimal = (value) => value.toFixed(2);
+    const maximumIndex = (values) => values.indexOf(Math.max(...values));
+
+    function round(scenario, sampling) {
+      const failure = { first: 0, middle: 1 }[scenario];
+      const rows = proposals.map((token, index) => ({
+        choices: [token, alternatives[index], thirdChoices[index]],
+        p: index === failure ? failWeights : passWeights,
+        q: draftWeights,
+        u: uniforms[index],
+      }));
+      rows.push({ choices: bonusChoices, p: bonusWeights, q: [0, 0, 0] });
+      const matches = rows.slice(0, k).map(({ p, q, u }) =>
+        sampling ? u * q[0] < p[0] : maximumIndex(p) === 0);
+      const firstMiss = matches.indexOf(false);
+      const accepted = firstMiss === -1 ? k : firstMiss;
+      const row = rows[accepted];
+      const residual = row.p.map((value, i) => Math.max(0, value - row.q[i]));
+      const winner = sampling ? maximumIndex(residual.map((value, i) => value / clocks[i])) : maximumIndex(row.p);
+      const replacement = row.choices[winner];
+      const commit = [...proposals, 'prior'];
+      commit[accepted] = replacement;
+      const limit = scenario === 'clip' ? L + 1 : L + k + 2;
+      const length = Math.min(L + accepted + 1, limit);
+      return { rows, matches, accepted, residual, replacement, commit, limit, length, sampling };
+    }
+
+    function token(label, style = '') {
+      return `<span class="token ${style}">${label}</span>`;
+    }
+
+    function tokens(values, style = '') {
+      return values.map((value) => token(value, style)).join('');
+    }
+
+    function tokenRow(label, content) {
+      return `<div class="token-row"><b>${label}</b>${content}</div>`;
+    }
+
+    function diagram(...rows) {
+      return `<div class="diagram">${rows.join('')}</div>`;
+    }
+
+    function source(file, line, end) {
+      return `<a class="fine-link" href="../${file}#L${line}">${file}:${line}–${end}</a>`;
+    }
+
+    const arrow = '<span class="arrow" aria-hidden="true">→</span>';
+    let frame = 0;
+    let decodeTimer;
+
+    function verificationTable(model) {
+      const headings = model.sampling
+        ? '<th scope="col">q(d)</th><th scope="col">p(d)</th><th scope="col">u × q(d)</th>'
+        : '<th scope="col">Target argmax</th>';
+      const rows = model.rows.map((row, i) => {
+        const input = [initial.at(-1), ...proposals][i];
+        const weights = model.sampling
+          ? (i === k ? '<td>zero row</td><td>—</td><td>—</td>' : `<td>${decimal(row.q[0])}</td><td>${decimal(row.p[0])}</td><td>${(row.u * row.q[0]).toFixed(3)}</td>`)
+          : `<td>${row.choices[maximumIndex(row.p)]}</td>`;
+        const verdict = i === k
+          ? (model.accepted === k ? 'Bonus row' : 'Unused bonus row')
+          : i < model.accepted ? '<span class="verdict yes">✓ Keep</span>'
+          : i === model.accepted ? '<span class="verdict no">× Reject</span>'
+          : `<span class="verdict ignored">Ignored (${model.matches[i] ? 'pass' : 'fail'})</span>`;
+        return `<tr style="--delay:${i * 120}ms"><th scope="row">${i} · ${input}</th><td>${proposals[i] ?? 'bonus'}</td>${weights}<td>${verdict}</td></tr>`;
+      }).join('');
+      return `<div class="scroller" tabindex="0" role="region" aria-label="Scrollable verification table">
+        <table class="verify"><thead><tr><th scope="col">Logit row · input</th><th scope="col">Scores</th>${headings}<th scope="col">Prefix decision</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+
+    function residualChart(model) {
+      const row = model.rows[model.accepted];
+      const bars = (label, values, fill) => `<b>${label}</b>${values.map((value) =>
+        `<span class="bar" style="--width:${value * 100}%;--fill:${fill}">${decimal(value)}</span>`).join('')}`;
+      return `<details class="verify-detail">
+        <summary>Inspect the ${model.accepted === k ? 'bonus' : 'correction'} distribution at row ${model.accepted}</summary>
+        <div class="math-grid"><b>Weights</b>${row.choices.map((choice) => `<b>${choice}</b>`).join('')}
+          ${bars('Target p', row.p, 'var(--target)')}${bars('Draft q', row.q, 'var(--draft)')}
+          ${bars('[p−q]₊', model.residual, 'var(--mint)')}
+        </div>
+        <p class="note">The repo draws an independent Exp(1) value per vocabulary entry and takes <code>argmax(weight / noise)</code>. Here the illustrated draws are [0.60, 1.30, 0.90], which gives <strong>${model.replacement}</strong>. Sampling uses the positive residual directly. If every proposal passes, the zero draft row makes these weights equal to the target’s.</p>
+        <p class="note">At each proposed position, accepted probability mass for token <code>w</code> is <code>min(p(w), q(w))</code>. The correction contributes the remaining <code>max(p(w)−q(w), 0)</code>, recovering <code>p(w)</code>.</p>
+      </details>`;
+    }
+
+    function view(model) {
+      if (frame === 0) return {
+        title: 'Prefill the prompt', label: 'Eager · once per request',
+        description: 'The target runs over all three prompt IDs and samples the first generated token from the last logit. The draft prefills the prompt without the LM head, then rewinds to leave two committed tokens for its first decode forward.',
+        body: diagram(tokenRow('Prompt IDs', tokens(prompt)),
+          tokenRow('Target output', tokens(prompt) + arrow + token('found', 'pending new'))),
+        formula: 'P = 3 → L = P + 1 = 4 · target cursor = 3 · draft cursor = 2',
+        line: [87, 108],
+      };
+      if (frame <= k) {
+        const inputs = frame === 1 ? initial.slice(-2) : [proposals[frame - 2]];
+        const description = frame === 1
+          ? 'Gather tokens at L−2 and L−1 into draft_input. Both enter the first forward. The final logit yields the first proposal, and the last committed token becomes block[0].'
+          : 'Feed only the previous proposal. Its final logit yields the next proposal. The token just produced enters block, while its KV write waits for a later forward if it is needed.';
+        const block = [token(initial.at(-1), 'pending'), ...proposals.map((value, i) =>
+          i < frame ? token(value, i === frame - 1 ? 'draft new' : 'draft') : token('—', 'empty'))].join('');
+        return {
+          title: `Draft proposal ${frame} of ${k}`, label: `Query width ${inputs.length}`,
+          description,
+          body: diagram(tokenRow('Draft forward', tokens(inputs) + arrow + token(proposals[frame - 1], 'draft new')),
+            tokenRow('Verify block', block)),
+          formula: model.sampling ? `draft_probs[:, ${frame - 1}, :] ← float32 softmax(logits / temperature)` : 'proposal ← argmax(last logits) · draft_probs is unallocated',
+          line: [111, 135],
+        };
+      }
+      if (frame === 4) return {
+        title: 'Score the full block', label: '1 target forward · width 4',
+        description: 'The target starts at cursor L−1 and runs one causal forward. It takes the last committed ID followed by all three proposals. Each output row predicts the token after its input, so the first row scores proposal 1 and the last row supplies the bonus distribution.',
+        body: diagram(tokenRow('Inputs', token(initial.at(-1), 'pending') + tokens(proposals, 'draft')),
+          tokenRow('Logit rows score', tokens(proposals, 'target') + token('bonus', 'target new'))),
+        formula: 'target.forward(block, logits_to_keep=0) → logits[1, k+1, vocab]',
+        line: [138, 145],
+      };
+      if (frame === 5) {
+        const mask = model.matches.map(Number);
+        const prefix = mask.map((_, i) => mask.slice(0, i + 1).every(Boolean) ? 1 : 0);
+        return {
+          title: 'Accept a prefix', label: model.sampling ? 'Sampling verification' : 'Greedy verification',
+          description: model.sampling
+            ? 'Let q be the draft distribution and p be the target distribution. For each proposed ID d, compare u × q(d) with p(d), using a uniform draw u. This passes with probability min(1, p(d)/q(d)). Only consecutive passes from the start count.'
+            : 'Compare each proposal with the target row’s argmax. Only consecutive matches from the start count. The target argmax at the first mismatch supplies the correction, or the last row supplies a bonus.',
+          body: verificationTable(model),
+          formula: `cumprod([${mask.join(', ')}]) = [${prefix.join(', ')}] → a = ${model.accepted} · ${model.accepted === k ? 'bonus' : 'correction'} = ${model.replacement}`,
+          extra: model.sampling ? residualChart(model) : '',
+          line: [146, 172],
+        };
+      }
+      if (frame === 6) {
+        const count = model.length - L;
+        return {
+          title: 'Scatter, clip and rewind', label: `Commit ${count} token${count === 1 ? '' : 's'}`,
+          description: 'Verify copies the proposals into commit_tokens and replaces slot a. Append scatters all four slots into the output buffer, updates the logical length, and moves the two KV cursors. Stored entries past any cursor are outside its valid prefix.',
+          body: diagram(tokenRow('commit_tokens', model.commit.map((value, i) => token(value,
+            i === model.accepted ? 'target' : i < model.accepted ? 'good' : 'muted')).join('')),
+            tokenRow('New output IDs', tokens(model.commit.slice(0, count), 'pending new'))),
+          formula: `L′ = min(${L} + ${model.accepted} + 1, ${model.limit}) = ${model.length} · target ← ${model.length - 1} · draft ← ${model.length - 2}`,
+          extra: model.accepted < k
+            ? '<p class="note"><code>prior</code> denotes the untouched final scratch slot on rejection. It starts at zero and can retain a previous bonus. The full scatter writes it beyond the logical output.</p>'
+            : count < k + 1 ? '<p class="note">The budget keeps only the first proposal. The remaining accepted proposals and the bonus are still written to the buffer.</p>' : '',
+          line: [170, 187],
+        };
+      }
+      const complete = model.length === model.limit;
+      const text = [...initial, ...model.commit.slice(0, model.length - L)];
+      return {
+        title: complete ? 'Output budget reached' : 'Start the next round',
+        label: 'Host · length.item()',
+        description: complete
+          ? 'Python reads the device length after append. It returns a clone of the requested prefix once the length reaches the output budget.'
+          : 'Python reads the device length after append. With room left, draft gathers the last two committed IDs, while verify will begin from the last committed ID plus the next three proposals.',
+        body: diagram(tokenRow('Output prefix', tokens(text, 'pending')),
+          ...(!complete ? [tokenRow('Next draft input', tokens(text.slice(-2), 'draft')), tokenRow('Next verify starts', token(text.at(-1), 'target') + tokens(['d₁′', 'd₂′', 'd₃′'], 'empty'))] : [])),
+        formula: `${model.length} ${complete ? '=' : '<'} stop_length (${model.limit})`,
+        line: [254, 267],
+      };
+    }
+
+    function cache(model, animate) {
+      const appended = frame >= 6;
+      const scored = frame >= 4;
+      const draftSteps = Math.min(frame, k);
+      const targetCursor = appended ? model.length - 1 : scored ? L + k : L - 1;
+      const draftCursor = appended ? model.length - 2 : frame ? L + draftSteps - 1 : L - 2;
+      const length = appended ? model.length : L;
+      const target = scored ? [...initial, ...proposals] : prompt;
+      const draft = frame === 0 ? prompt : [...initial, ...proposals.slice(0, draftSteps - 1)];
+      const output = appended ? [...initial, ...model.commit] : initial;
+      const row = (label, values, cursor, style) => {
+        return `<span class="cache-label">${label} · ${cursor}</span>` +
+          Array.from({ length: slots }, (_, i) => {
+            const filled = i < values.length;
+            const color = filled ? (i < cursor ? style : 'stale') : 'empty';
+            const state = filled ? (i < cursor ? 'valid' : 'stored outside prefix') : 'unused';
+            const text = filled ? values[i] : '·';
+            const fresh = animate && ((frame === 4 && style === 'target' && i >= L - 1 && filled) ||
+              (frame === 6 && style === 'pending' && i >= L && filled) ||
+              (frame >= 1 && frame <= k && style === 'draft' && i === cursor - 1));
+            return `<span class="cache-cell ${color} ${i === cursor ? 'cursor' : ''} ${fresh ? 'new' : ''}" title="Slot ${i}: ${state}">${text}<span class="sr-only"> · ${state}</span></span>`;
+          }).join('');
+      };
+      id('cache-view').innerHTML = '<span class="cache-label">Slot</span>' +
+        Array.from({ length: slots }, (_, i) => `<span class="cache-index">${i}</span>`).join('') +
+        row('Output', output, length, 'pending') + row('Target KV', target, targetCursor, 'target') +
+        row('Draft KV', draft, draftCursor, 'draft');
+      if (animate && frame === 6) {
+        const cursors = id('cache-view').querySelectorAll('.cursor');
+        for (const [cell, distance] of [[cursors[1], L + k - targetCursor], [cursors[2], L + k - 1 - draftCursor]]) {
+          if (distance === 0) continue;
+          const pitch = cell.nextElementSibling.offsetLeft - cell.offsetLeft;
+          cell.style.setProperty('--rewind-distance', `${distance * pitch}px`);
+          cell.classList.add('rewind');
+        }
+      }
+      return [length, targetCursor, draftCursor];
+    }
+
+    function renderDecode(animate = true) {
+      const model = round(id('scenario').value, id('sampler').value === 'sample');
+      const [length, targetCursor, draftCursor] = cache(model, animate);
+      const active = view(model);
+      const metrics = [['Committed length', length], ['Target KV cursor', targetCursor], ['Draft KV cursor', draftCursor]];
+      id('decode-view').innerHTML = `<div class="${animate ? 'pop' : ''}">
+        <div class="step-head"><h3>${active.title}</h3><span class="tag">${active.label}</span></div>
+        <p class="step-summary">${active.description}</p>
+        ${active.body}<p class="formula">${active.formula}</p>
+        ${source('speculative_sampling.py', ...active.line)}${active.extra ?? ''}
+        <div class="metrics">${metrics.map(([name, value]) => `<div class="metric"><span class="metric-label">${name}</span><strong>${value}</strong></div>`).join('')}</div>
+      </div>`;
+      const stage = frame === 0 ? 0 : frame <= k ? 1 : frame <= 5 ? 4 : 6;
+      document.querySelectorAll('[data-frame]').forEach((button) => {
+        if (Number(button.dataset.frame) === stage) button.setAttribute('aria-current', 'step');
+        else button.removeAttribute('aria-current');
+      });
+      id('step-count').textContent = `Step ${frame + 1} of ${lastFrame + 1} · ${active.title}`;
+      id('meter').innerHTML = Array.from({ length: lastFrame + 1 }, (_, i) => `<i class="${i <= frame ? 'filled' : ''}"></i>`).join('');
+      id('prev').disabled = frame === 0;
+      id('next').disabled = frame === lastFrame;
+      id('play').textContent = decodeTimer ? 'Ⅱ Pause' : '▶ Play';
+    }
+
+    function stopDecode() {
+      clearInterval(decodeTimer);
+      decodeTimer = undefined;
+    }
+
+    function seekDecode(position) {
+      stopDecode();
+      frame = position;
+      renderDecode();
+    }
+
+    document.querySelectorAll('[data-frame]').forEach((button) =>
+      button.addEventListener('click', () => seekDecode(Number(button.dataset.frame))));
+    id('prev').addEventListener('click', () => seekDecode(frame - 1));
+    id('next').addEventListener('click', () => seekDecode(frame + 1));
+    id('reset-decode').addEventListener('click', () => seekDecode(0));
+    for (const name of ['scenario', 'sampler']) {
+      id(name).addEventListener('change', () => seekDecode(frame));
+    }
+    id('play').addEventListener('click', () => {
+      if (decodeTimer) {
+        stopDecode();
+        renderDecode(false);
+        return;
+      }
+      if (frame === lastFrame) frame = 0;
+      decodeTimer = setInterval(() => {
+        frame += 1;
+        if (frame === lastFrame) stopDecode();
+        renderDecode();
+      }, 2000);
+      renderDecode();
+    });
+
+    const ranges = [[1, '1–511'], [4, '512–4,095'], [16, '4,096+']];
+    const splitCount = (length) => length < 512 ? 1 : length < 4096 ? 4 : 16;
+    const graphCache = new Set();
+    const format = (length) => length.toLocaleString('en-US');
+    const requestEvents = {
+      prefill: {
+        title: 'Eager prefill', cpu: 'Call prefill()', gpu: 'Prefill + seed',
+        description: 'Select the split count from the initial prompt, reset request state, and sample the first token on the target. If room remains, prefill the draft and rewind its cursor to L−2.',
+      },
+      warmup: {
+        title: 'Warm up on a side stream', cpu: 'Save CUDA RNG', gpu: '3 warmup rounds', style: 'setup',
+        description: 'After synchronization and the RNG snapshot, the side stream waits for the current stream. Run draft → verify → append three times and reset L, both cursors and accepted after each round.',
+      },
+      capture: {
+        title: 'Capture three stage graphs', cpu: 'Record stages', gpu: 'Work recorded', style: 'setup',
+        description: 'The current stream waits for warmup. Each Python stage body runs once to record its GPU work on the side stream. Capture gives draft, verify and append separate graph objects and allocator pools.',
+      },
+      restore: {
+        title: 'Restore request state and RNG', cpu: 'Restore + sync', gpu: 'Reset cursors', style: 'setup',
+        description: 'Restore L, the target and draft cursors, and accepted. Restore the CUDA RNG state saved after prefill so warmup leaves the request’s random sequence intact. Synchronize and cache the three graphs.',
+      },
+      draft: { title: 'Draft', gpu: 'Draft kernels', description: 'Run the k fixed draft forwards. The device reads the current output length and buffer values.' },
+      verify: { title: 'Verify', gpu: 'Verify kernels', description: 'Run one target block forward and compute the accepted prefix and the replacement on the device.' },
+      append: { title: 'Append', gpu: 'Append kernels', description: 'Scatter the block, clip the logical output length and update the two device-resident KV cursors.' },
+      check: {
+        title: 'Read the length on the host', cpu: 'length.item()', gpu: 'Synchronize', style: 'wait',
+        description: 'The host waits for the device length. The decoder repeats these three stages while room remains, then returns the requested prefix. This timeline shows the first round.',
+      },
+      done: {
+        title: 'The seed fills the budget', cpu: 'Return clone', gpu: 'Copy prefix',
+        description: 'The one-token request ends after target prefill and the seed sample. Draft prefill, graph capture and draft/verify/append are skipped.',
+      },
+    };
+    let activeRequest;
+    let graphIndex = 0;
+    let graphTimer;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function stopGraph() {
+      clearInterval(graphTimer);
+      graphTimer = undefined;
+    }
+
+    function renderGraph() {
+      const selected = activeRequest?.splits ?? splitCount(Number(id('prompt-length').value));
+      id('split-view').innerHTML = ranges.map(([splits, range]) =>
+        `<div class="bucket" data-selected="${selected === splits}"><strong>${splits} split${splits === 1 ? '' : 's'}</strong>
+         <span>${range} prompt tokens</span><span class="caption" data-bucket="${splits}">${graphCache.has(splits) ? '3 graphs cached' : 'Empty'}</span></div>`).join('');
+
+      const events = activeRequest?.events ?? ['prefill', 'warmup', 'capture', 'restore', 'draft', 'verify', 'append', 'check'];
+      const current = activeRequest ? events[graphIndex] : '';
+      id('timeline').style.gridTemplateColumns = `5.5rem repeat(${events.length}, minmax(0, 1fr))`;
+      const lanes = ['cpu', 'gpu'].map((lane) => {
+        const label = lane === 'cpu' ? 'Host / CPU' : 'Device / GPU';
+        return `<b class="event-lane">${label}</b>` + events.map((name, index) => {
+          const event = requestEvents[name];
+          const replay = activeRequest?.mode !== 'eager';
+          const value = event[lane] ?? (replay ? `${name}.replay()` : `${name}() · eager`);
+          const style = event.style ?? (lane === 'gpu' ? 'gpu' : '');
+          const state = current === name ? 'active' : activeRequest && index > graphIndex ? 'inactive' : '';
+          return `<span class="event-cell ${style} ${state}">${value}</span>`;
+        }).join('');
+      }).join('');
+      id('timeline').innerHTML = lanes;
+
+      const status = id('request-status');
+      if (activeRequest) {
+        const { mode, splits, length, budget, result } = activeRequest;
+        const summary = `${format(length)} prompt tokens · ${budget} new · ${splits} KV split${splits === 1 ? '' : 's'} · ${result}`;
+        const event = requestEvents[current];
+        const title = ['draft', 'verify', 'append'].includes(current)
+          ? `${event.title} · ${mode === 'graph' ? 'Replay' : 'Eager'}` : event.title;
+        status.innerHTML = `<p class="eyebrow">${summary}</p><strong>${title}</strong><p class="note" style="margin:0">${event.description}</p>`;
+        const active = id('timeline').querySelector('.active');
+        const scroller = id('timeline-scroll');
+        if (active && active.getBoundingClientRect().right > scroller.getBoundingClientRect().right) {
+          scroller.scrollLeft += active.getBoundingClientRect().right - scroller.getBoundingClientRect().right + 8;
+        } else if (active && active.getBoundingClientRect().left < scroller.getBoundingClientRect().left) {
+          scroller.scrollLeft = 0;
+        }
+      } else {
+        status.innerHTML = '<strong>Ready for the first request</strong><p class="note" style="margin:0">Run 511, then 512, then 700 prompt tokens to see capture, capture and reuse.</p>';
+      }
+
+      for (const [track, counts] of [['eager', [5, 4, 2]], ['graph', [1, 1, 1]]]) {
+        id(`${track}-launches`).innerHTML = counts.map((count, i) => {
+          const pulse = ['draft', 'verify', 'append'][i] === current && track === activeRequest?.mode;
+          return `<span class="launch-group" aria-hidden="true">${Array.from({ length: count }, (_, j) =>
+            `<i class="${pulse ? 'pulse' : ''}" style="animation-delay:${j * 48}ms"></i>`).join('')}</span>`;
+        }).join('');
+      }
+      const pending = Boolean(activeRequest && graphIndex < events.length - 1);
+      id('graph-pause').disabled = !pending;
+      id('graph-pause').textContent = graphTimer ? 'Pause' : 'Resume';
+      id('graph-next').disabled = !pending;
+      id('run-graph').disabled = pending;
+    }
+
+    function advanceGraph() {
+      graphIndex += 1;
+      const { events, splits } = activeRequest;
+      if (events[graphIndex] === 'restore') graphCache.add(splits);
+      if (graphIndex === events.length - 1) stopGraph();
+      renderGraph();
+    }
+
+    id('graph-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (id('run-graph').disabled) return;
+      const length = Number(id('prompt-length').value);
+      const budget = Number(id('new-tokens').value);
+      const mode = id('graph-mode').value;
+      const splits = splitCount(length);
+      const result = budget === 1 ? 'Prefill only' : mode === 'eager' ? 'Eager execution'
+        : graphCache.has(splits) ? 'Cache hit' : 'Cache miss';
+      const events = ['prefill'];
+      if (budget === 1) events.push('done');
+      else {
+        if (result === 'Cache miss') events.push('warmup', 'capture', 'restore');
+        events.push('draft', 'verify', 'append', 'check');
+      }
+      activeRequest = { length, budget, mode, splits, result, events };
+      graphIndex = 0;
+      if (!motion.matches) graphTimer = setInterval(advanceGraph, 1400);
+      renderGraph();
+    });
+
+    id('graph-pause').addEventListener('click', () => {
+      if (graphTimer) stopGraph();
+      else graphTimer = setInterval(advanceGraph, 1400);
+      renderGraph();
+    });
+    id('graph-next').addEventListener('click', () => {
+      stopGraph();
+      advanceGraph();
+    });
+    id('reset-graph').addEventListener('click', () => {
+      stopGraph();
+      graphCache.clear();
+      activeRequest = undefined;
+      graphIndex = 0;
+      id('graph-form').reset();
+      id('prompt-length').max = 8192 - Number(id('new-tokens').value);
+      id('timeline-scroll').scrollLeft = 0;
+      renderGraph();
+    });
+
+    for (const name of ['prompt-length', 'new-tokens']) {
+      id(name).addEventListener('input', () => {
+        const maximum = 8192 - Number(id('new-tokens').value);
+        id('prompt-length').max = maximum;
+        if (!activeRequest) renderGraph();
+      });
+    }
+    document.querySelectorAll('[data-prompt]').forEach((button) =>
+      button.addEventListener('click', () => {
+        id('prompt-length').value = button.dataset.prompt;
+        if (!activeRequest) renderGraph();
+      }));
+    renderDecode(false);
+    renderGraph();
+  </script>
+</body>
+</html>
